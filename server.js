@@ -64,4 +64,4 @@ io.on('connection',socket=>{
  socket.on('disconnect',()=>{const p=owner(socket);if(p){sockets.delete(p.name);if(p===active()&&g.phase==='PLAYING')clearTimeout(reminderTimer);send()}});
 });
 function join(socket,p){const old=sockets.get(p.name);if(old&&old!==socket.id)io.to(old).emit('seatLost');sockets.set(p.name,socket.id);socket.emit('joined',{name:p.name,token:p.token});send();if(g.phase==='BETTING')maybeDeal();else if(g.phase==='PLAYING'&&active()===p&&!p.hands[p.handIndex]?.done)advance()}
-server.listen(process.env.PORT||3000,()=>{console.log('Newport Grand Casino listening',server.address().port);if(g.phase==='DEALING')later(dealStep,300);else if(g.phase==='DEALER')later(dealerStep,500);else if(g.phase==='PLAYING')advance()});
+server.listen(process.env.PORT||3000,()=>{console.log('Newport Grand Blackjack Club listening',server.address().port);if(g.phase==='DEALING')later(dealStep,300);else if(g.phase==='DEALER')later(dealerStep,500);else if(g.phase==='PLAYING')advance()});

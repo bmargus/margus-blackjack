@@ -1,4 +1,4 @@
-# Margus Blackjack: Newport Grand Casino (v2)
+# Margus Blackjack: Newport Grand Blackjack Club (v2)
 
 A private, fictional-chip multiplayer blackjack game for Brad, Jarrett and Quinn, set in a Gilded Age Newport mansion. Each player opens the same service URL; no room codes or real money. Choose two or three family members and optional Professor Odds and Cowboy guests. Select 10, 20, 40 hands or unlimited play and a shared dealing speed. The host opens/ends/resets the table; reserved player seats reconnect to their own device session.
 

@@ -12,7 +12,7 @@ const lines={
  reveal:['Now for the moment of truth.','Let us see what the house has.','The dealer reveals.','And now, my hand.','Time to turn over the card.'],
  settle:['That concludes the hand.','The chips have been settled.','Nicely played, gentlemen.','A moment to admire the results.','The table is settled.','Payments are complete.'],
  last:['Gentlemen, this is the final hand.','One last hand at the Newport Grand.','Our final hand. Thank you for joining me this evening.'],
- winner:['Congratulations, {name}, champion of the Newport Grand!','A round of applause for {name}!','Our congratulations to {name}, King of the Casino.','The evening belongs to {name}. Well played.'],
+ winner:['Congratulations, {name}, champion of the Newport Grand!','A round of applause for {name}!','Our congratulations to {name}, King of the Club.','The evening belongs to {name}. Well played.'],
  tie:['We have joint champions. How very diplomatic.','A tie at the top. Congratulations, gentlemen.'],
  reminder:['{name}, whenever you are ready. We have the mansion to ourselves.','Your decision, {name}. No rush.','{name}, the table awaits your pleasure.'],
  split:['Two hands for {name}.','We shall divide the hand for {name}.','A split for {name}.'],
