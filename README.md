@@ -1,30 +1,21 @@
-# Margus Blackjack
+# Margus Blackjack: Newport Grand Casino (v2)
 
-A multiplayer, server-synchronized blackjack game for Brad, Jarrett, and Quinn, with two animated computer opponents and a computer dealer.
+A private, fictional-chip multiplayer blackjack game for Brad, Jarrett and Quinn, set in a Gilded Age Newport mansion. Each player opens the same service URL; no room codes or real money. Choose two or three family members and optional Professor Odds and Cowboy guests. Select 10, 20, 40 hands or unlimited play and a shared dealing speed. The host opens/ends/resets the table; reserved player seats reconnect to their own device session.
 
-## Deploy to Render
-
-1. Create a new GitHub repository named `margus-blackjack`.
-2. Upload **the contents of this folder** to the root of the repository. `server.js`, `package.json`, and the `public` folder should all be in the repository root.
-3. On Render, create a **Web Service** connected to that repository.
-4. Set **Runtime** to Node, **Build Command** to `npm install`, and **Start Command** to `npm start`.
-5. Use one shared Render service URL on everyone's devices. The first player selects 2 or 3 human players and opens the casino. Each player then chooses their own name.
-
-## Gameplay
-
-- Six decks, dealer stands on soft 17, natural blackjack pays 3:2.
-- Double on any first two cards; double after split; up to four hands via splitting; split aces get one additional card each.
-- No insurance, surrender, side bets, or real money.
-- All selected human players must connect and place their bets before the deal starts.
-- The dealer and bot dialogue uses your browser's built-in text-to-speech. Available voices and their quality vary by browser/device. Click a button to enable sound; adjust volume in the header.
-- This version uses emoji-based animated character representations and browser effects, not custom 3D character animation or professional recorded voices.
-- State is stored in the server's memory and resets on server restart. A single game table is shared by all visitors.
-
-## Local test
-
-```sh
+## Run
+Node.js 18 or newer:
+```
 npm install
+npm test
 npm start
 ```
+Default port: 3000 or the host's PORT. Render build: npm install; start: npm start. The table state is written atomically to data/table.json by default. To retain it across Render instance replacements, attach a persistent disk and configure BLACKJACK_STATE_FILE to a file under that mount (for example /var/data/blackjack/table.json). Without a disk, restarts within the existing filesystem can recover, but deployment/instance replacement may discard state. Do not expose the state file; it contains private seat/host recovery tokens. Only the host can release an offline reserved seat. Browser seat credentials are scoped to the tab session. No login or financial activity.
 
-Visit `http://localhost:3000` in a browser.
+## Rules
+Six decks, reshuffle before a hand when the shoe has fewer than 100 cards. Dealer stands on soft 17 and checks for a natural blackjack before player actions. Natural blackjack pays 3:2, ordinary wins 1:1, push returns the bet. Doubling on the first two cards, same-rank split up to four hands, double after split; split aces each receive one card. Split twenty-one is ordinary 21. No insurance, surrender or side bets. All players begin with 1,000 fictional chips. No replenishment, including bots. Players can sit out and watch; if no human bets, the session ends. A tournament ends after the chosen number of hands or when all humans are out of chips. Players need not act on a timer; Vincent reminds them after thirty seconds.
+
+## Art and sound
+Portraits for the family and all four original Margus Golf jacks are reused. Jack suit mapping: spades Quinn, hearts Jarrett, clubs Colton, diamonds Cade. Original Newport setting and three guest character portraits. Opening track: user-provided A Private Waltz; salon music plays after the first deal. Music, character voices and sound effects are independently adjustable. Audio needs a user gesture; reduce motion is supported. Selected Vincent and Cowboy lines are bundled as generated audio; other dynamic lines use local browser speech. All assets are bundled locally.
+
+## Tests
+Unit tests cover six-deck composition, totals, split/blackjack payouts and strategy. Real Socket.IO integration tests cover seat claims, authorization, betting, dealer secrecy, synchronized turns, payouts, saved game restart, and final standings.
