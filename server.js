@@ -1,59 +1,67 @@
-const express=require('express');
-const http=require('http');
-const {Server}=require('socket.io');
-const path=require('path');
-const app=express();app.use(express.static(path.join(__dirname,'public')));
-const server=http.createServer(app),io=new Server(server);
-const NAMES=['Brad','Jarrett','Quinn'];
-let game;
-const fresh=()=>({phase:'LOBBY',humans:['Brad','Jarrett','Quinn'],players:[],dealer:{cards:[]},shoe:[],round:0,turn:0,events:[],logId:0,betMin:10,betMax:500,stats:null});
-game=fresh();
-const sum=cards=>{let v=0,a=0;for(const c of cards){if(c.r==='A'){v+=11;a++}else v+=['J','Q','K'].includes(c.r)?10:Number(c.r)}while(v>21&&a){v-=10;a--}return {total:v,soft:a>0};};
-const bj=cards=>cards.length===2&&sum(cards).total===21;
-const deck=()=>{let a=[];for(let n=0;n<6;n++)for(let s of ['♠','♥','♦','♣'])for(let r of ['A','2','3','4','5','6','7','8','9','10','J','Q','K'])a.push({r,s});for(let i=a.length-1;i>0;i--){let j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a;};
-function card(){if(game.shoe.length<65)game.shoe=deck();return game.shoe.pop()}
-function say(who,text,kind='talk'){game.events.push({id:++game.logId,who,text,kind});if(game.events.length>30)game.events.shift()}
-function rand(a){return a[Math.floor(Math.random()*a.length)]}
-function line(who,kind){const d={
- dealer:{start:['Place your bets. Let’s see what the cards have in mind.','Welcome back to the table. Good luck, everyone.'],blackjack:['Now that is a beautiful blackjack.','Twenty-one in two. Nicely done.'],bust:['That hand has left the building.','A little too much enthusiasm there.'],dealerBust:['Well. That was not my finest moment.','I appear to have donated to the table.'],win:['Nicely played.','The house pays.'],push:['A tie. Nobody gets bragging rights.']},
- Nerd:{blackjack:['Precisely the outcome I had modeled.','Finally, the mathematics cooperates.'],bust:['I object to that particular random variable.','An unfortunate excursion beyond twenty-one.'],win:['An entirely satisfactory result.'],lose:['The variance is becoming personal.'],hit:['The expected value supports this.']},
- Cowboy:{blackjack:['Well, slap a saddle on that twenty-one!','That’s what I call a fine pair of cards!'],bust:['That horse ran straight off the cliff.','Reckon I pushed my luck a mite.'],win:['Yeehaw! Drinks are on the house!'],lose:['Well, the trail gets dusty sometimes.'],hit:['Let’s ride.']}};
-return rand((d[who]&&d[who][kind])||[])}
-function react(name,kind){let x=line(name,kind);if(x)say(name,x,kind);if(kind==='bust'&&name==='Cowboy'&&Math.random()<.4)say('Nerd',rand(['An impressive disregard for probability.','The odds did warn you.']));if(kind==='bust'&&name==='Nerd'&&Math.random()<.4)say('Cowboy',rand(['Numbers didn’t save you, partner.','Guess your calculator needs a new battery.']));if(kind==='blackjack'&&Math.random()<.35)say('Dealer',line('dealer','blackjack'));}
-function pstate(p){return {name:p.name,bot:p.bot,bank:p.bank,bet:p.bet,cards:p.hands.map(h=>({cards:h.cards,bet:h.bet,done:h.done,result:h.result,paid:h.paid})),handIndex:p.handIndex,stats:p.stats,connected:p.connected!==false};}
-function publicState(){let current=game.players[game.turn];return {phase:game.phase,humans:game.humans,players:game.players.map(pstate),dealer:{cards:game.dealer.cards.map((c,i)=>game.phase==='PLAYING'&&i===1?{r:'?',s:'?'}:c)},round:game.round,current:current?.name||null,events:game.events,betMin:game.betMin,betMax:game.betMax,stats:game.stats};}
-function send(){io.emit('state',publicState())}
-function player(name,bot){return {name,bot,bank:1000,bet:0,hands:[],handIndex:0,connected:bot?true:false,stats:{won:0,lost:0,push:0,blackjacks:0,busts:0,biggest:0,net:0,hands:0},socketId:null};}
-function setup(names){game=fresh();game.humans=names;game.players=[...names.map(n=>player(n,false)),player('Nerd',true),player('Cowboy',true)];game.phase='BETTING';say('Dealer',line('dealer','start'));send()}
-function betting(){game.phase='BETTING';game.dealer.cards=[];game.turn=0;for(const p of game.players){p.bet=0;p.hands=[];p.handIndex=0;if(p.bot){if(p.bank<10)p.bank=1000;let size=p.name==='Cowboy'?rand([20,30,50,75,100]):rand([10,20,30,40]);p.bet=Math.min(p.bank,size);p.bank-=p.bet}}say('Dealer',rand(['New hand. Bets are open.','Place your bets, folks.','Let’s have another.']));send()}
-function canDeal(){return game.players.filter(p=>!p.bot).every(p=>p.connected&&(p.bet>0||p.bank<10))}
-function deal(){if(game.phase!=='BETTING'||!canDeal())return;game.round++;game.phase='PLAYING';for(let k=0;k<2;k++){for(const p of game.players)if(p.bet>0){if(k===0)p.hands=[{cards:[],bet:p.bet,done:false,result:null,paid:0}];p.hands[0].cards.push(card())}game.dealer.cards.push(card())}for(const p of game.players){if(p.hands.length&&bj(p.hands[0].cards)){p.hands[0].done=true;p.stats.blackjacks++;react(p.name,'blackjack')}}game.turn=0;send();advance()}
-function currentHand(p){return p.hands[p.handIndex]}
-function canSplit(p,h){return h.cards.length===2&&h.cards[0].r===h.cards[1].r&&p.bank>=h.bet&&p.hands.length<4}
-function canDouble(p,h){return h.cards.length===2&&p.bank>=h.bet}
-function action(p,type){if(game.phase!=='PLAYING'||game.players[game.turn]!==p)return;let h=currentHand(p);if(!h||h.done)return;
-if(type==='hit'){h.cards.push(card());let v=sum(h.cards).total;if(v>=21){h.done=true;if(v>21){p.stats.busts++;react(p.name,'bust')}else react(p.name,'blackjack')}}
-else if(type==='stand'){h.done=true}
-else if(type==='double'&&canDouble(p,h)){p.bank-=h.bet;h.bet*=2;h.cards.push(card());h.done=true;if(sum(h.cards).total>21){p.stats.busts++;react(p.name,'bust')}else if(sum(h.cards).total===21)react(p.name,'blackjack')}
-else if(type==='split'&&canSplit(p,h)){p.bank-=h.bet;const other=h.cards.pop();const nh={cards:[other,card()],bet:h.bet,done:false,result:null,paid:0};h.cards.push(card());p.hands.splice(p.handIndex+1,0,nh);if(h.cards[0].r==='A'){h.done=true;nh.done=true}for(const sh of [h,nh])if(sum(sh.cards).total===21)react(p.name,'blackjack')}
-else return;
-send();advance()}
-function basic(p,h){let v=sum(h.cards),up=game.dealer.cards[0],u=['J','Q','K'].includes(up.r)?10:up.r==='A'?11:Number(up.r);const rank=c=>['J','Q','K'].includes(c.r)?10:c.r==='A'?11:Number(c.r);
-if(canSplit(p,h)){let r=rank(h.cards[0]);if(r===11||r===8||(r===9&&![7,10,11].includes(u))||(r===7&&u<=7)||(r===6&&u<=6)||(r===4&&[5,6].includes(u))||(r===3&&u<=7)||(r===2&&u<=7))return 'split'}
-if(canDouble(p,h)){if(!v.soft&&((v.total===11)||(v.total===10&&u<=9)||(v.total===9&&u>=3&&u<=6)))return 'double';if(v.soft&&((v.total===18&&u>=3&&u<=6)||(v.total===17&&u>=3&&u<=6)||(v.total===16&&u>=4&&u<=6)||(v.total===15&&u>=4&&u<=6)||(v.total===14&&u>=5&&u<=6)||(v.total===13&&u>=5&&u<=6)))return 'double'}
-if(v.soft){if(v.total>=19)return 'stand';if(v.total===18)return [2,7,8].includes(u)?'stand':u>=9?'hit':'stand';return 'hit'}
-if(v.total>=17)return 'stand';if(v.total>=13)return u<=6?'stand':'hit';if(v.total===12)return u>=4&&u<=6?'stand':'hit';return 'hit'}
-let timer=null;
-function advance(){if(timer){clearTimeout(timer);timer=null}if(game.phase!=='PLAYING')return;
-while(game.turn<game.players.length){let p=game.players[game.turn];if(!p.hands.length){game.turn++;continue}while(p.handIndex<p.hands.length&&p.hands[p.handIndex].done)p.handIndex++;if(p.handIndex>=p.hands.length){game.turn++;continue}send();if(p.bot){timer=setTimeout(()=>{timer=null;if(game.phase!=='PLAYING')return;let h=currentHand(p);let choice=basic(p,h);if(p.name==='Cowboy'&&choice==='stand'&&sum(h.cards).total===12&&Math.random()<.15)choice='hit';if(Math.random()<.09&&choice==='hit')say(p.name,line(p.name,'hit'));action(p,choice)},850)}return}
-finish()}
-function finish(){game.phase='DEALER';send();timer=setTimeout(()=>{timer=null;const live=game.players.some(p=>p.hands.some(h=>sum(h.cards).total<=21&&!bj(h.cards)));if(live){while(sum(game.dealer.cards).total<17||(sum(game.dealer.cards).total===17&&sum(game.dealer.cards).soft===false&&false))game.dealer.cards.push(card())}let dv=sum(game.dealer.cards).total,dbj=bj(game.dealer.cards);if(dv>21){say('Dealer',line('dealer','dealerBust'),'dealerBust')}
-for(const p of game.players)for(const h of p.hands){let v=sum(h.cards).total,natural=bj(h.cards)&&p.hands.length===1;let paid=0,result;if(v>21){result='LOSE'}else if(natural&&!dbj){paid=h.bet*2.5;result='BLACKJACK'}else if(dbj&&!natural){result='LOSE'}else if(dv>21||v>dv){paid=h.bet*2;result='WIN'}else if(v===dv||natural&&dbj){paid=h.bet;result='PUSH'}else result='LOSE';p.bank+=paid;h.paid=paid;h.result=result;p.stats.hands++;p.stats.net+=paid-h.bet;if(result==='PUSH')p.stats.push++;else if(result==='LOSE')p.stats.lost++;else {p.stats.won++;p.stats.biggest=Math.max(p.stats.biggest,paid-h.bet);if(p.bot&&Math.random()<.35)react(p.name,'win')}}
-game.phase='ROUND_OVER';send()},1050)}
-function end(){if(timer){clearTimeout(timer);timer=null}game.phase='GAME_OVER';game.stats=game.players.map(p=>({name:p.name,bank:p.bank,...p.stats})).sort((a,b)=>b.bank-a.bank);say('Dealer',rand(['That’s a wrap. Let’s see who leaves with the chips.','The table is closed. Time to count the damage.']));send()}
-io.on('connection',socket=>{socket.emit('state',publicState());socket.on('setup',names=>{if(!Array.isArray(names)||names.length<2||names.length>3||names.some(n=>!NAMES.includes(n))||new Set(names).size!==names.length)return;setup(names)});
-socket.on('join',name=>{let p=game.players.find(p=>p.name===name&&!p.bot);if(!p)return; if(p.socketId&&p.socketId!==socket.id){let old=io.sockets.sockets.get(p.socketId);if(old)old.emit('replaced')}p.socketId=socket.id;p.connected=true;socket.data.name=name;socket.emit('joined',name);send()});
-socket.on('bet',({name,amount})=>{let p=game.players.find(p=>p.name===name&&!p.bot&&p.socketId===socket.id);if(!p||game.phase!=='BETTING'||p.bet>0)return;amount=Number(amount);if(!Number.isInteger(amount)||amount<10||amount>500||amount>p.bank)return;p.bet=amount;p.bank-=amount;send();if(canDeal())setTimeout(()=>{if(game.phase==='BETTING')deal()},450)});
-socket.on('act',({name,type})=>{let p=game.players[game.turn];if(p&&p.name===name&&!p.bot&&p.socketId===socket.id&&['hit','stand','double','split'].includes(type))action(p,type)});
-socket.on('next',()=>{if(game.phase==='ROUND_OVER')betting()});socket.on('end',()=>end());socket.on('reset',()=>{if(timer){clearTimeout(timer);timer=null}game=fresh();send()});socket.on('disconnect',()=>{let p=game.players.find(p=>p.socketId===socket.id);if(p){p.connected=false;p.socketId=null;send()}})});
-server.listen(process.env.PORT||3000,()=>console.log('Margus Blackjack listening'));
+const express=require('express'),http=require('http'),{Server}=require('socket.io'),path=require('path'),fs=require('fs'),crypto=require('crypto');
+const E=require('./engine'),{line}=require('./dialogue');
+const NAMES=['Brad','Jarrett','Quinn'],BOTS=['Nerd','Cowboy'],MODES=[10,20,40,0],SPEEDS={relaxed:1.4,normal:1,fast:.45};
+const app=express(),server=http.createServer(app),io=new Server(server);app.use(express.static(path.join(__dirname,'public')));
+const file=process.env.BLACKJACK_STATE_FILE||path.join(__dirname,'data','table.json');
+const initial=()=>({version:2,id:crypto.randomUUID(),phase:'LOBBY',host:null,players:[],dealer:[],round:0,limit:20,speed:'normal',shoe:[],turn:0,events:[],eventId:0,history:[],dealQueue:[],reveal:false,reminder:false,busy:false});
+let g=initial(),timer=null,reminderTimer=null;
+try{const x=JSON.parse(fs.readFileSync(file));if(x.version===2&&x.id&&Array.isArray(x.players))g=x}catch(e){if(e.code!=='ENOENT')console.error('State restore:',e.message)}
+const sockets=new Map();
+function write(){try{fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file+'.tmp',JSON.stringify(g),{mode:0o600});fs.renameSync(file+'.tmp',file)}catch(e){console.error('State save:',e.message)}}
+function player(name,bot){return {name,bot,bank:1000,bet:0,ready:false,hands:[],handIndex:0,token:null,stats:{hands:0,won:0,lost:0,push:0,blackjacks:0,busts:0,biggest:0,largestBet:0,net:0,correct:0,decisions:0,low:1000,comeback:0}}}
+const token=()=>crypto.randomBytes(24).toString('hex');
+const validToken=x=>typeof x==='string'&&/^[a-f0-9]{48}$/.test(x);
+const online=p=>p.bot||!!sockets.get(p.name);
+const active=()=>g.players[g.turn];
+function state(){return {id:g.id,phase:g.phase,round:g.round,limit:g.limit,speed:g.speed,players:g.players.map(p=>({name:p.name,bot:p.bot,bank:p.bank,bet:p.bet,ready:p.ready,hands:p.hands,handIndex:p.handIndex,connected:online(p),stats:p.stats,claimed:!!p.token})),dealer:g.dealer.map((c,i)=>i===1&&!g.reveal?{r:'?',s:'?',id:'hole'}:c),current:g.phase==='PLAYING'?active()?.name:null,events:g.events,history:g.history,final:g.phase==='GAME_OVER'||(g.phase==='ROUND_OVER'&&isFinal()),hostName:g.players.find(p=>p.token&&p.token===g.host)?.name||null,allowed:g.phase==='PLAYING'&&!g.busy&&active()?E.allowed(active(),active().hands[active().handIndex]):[]}}
+function send(){write();io.emit('state',state())}
+function ev(kind,who='Dealer',name='',text=''){g.events.push({id:++g.eventId,kind,who,name,text:text||line(who,kind,name)});g.events=g.events.slice(-80)}
+function cue(kind,name='',who='Dealer'){ev(kind,who,name)}
+function clear(){clearTimeout(timer);clearTimeout(reminderTimer);timer=reminderTimer=null}
+function later(fn,ms){clearTimeout(timer);const id=g.id;timer=setTimeout(()=>{timer=null;if(g.id===id)fn()},Math.max(40,ms*SPEEDS[g.speed]))}
+function draw(){if(!g.shoe.length)throw Error('Shoe exhausted');return g.shoe.pop()}
+function isFinal(){return !!(g.limit&&g.round>=g.limit)||g.players.filter(p=>!p.bot).every(p=>p.bank<10)}
+function owner(socket){return g.players.find(p=>sockets.get(p.name)===socket.id)}
+function host(socket){return !!g.host&&socket.data.host===g.host}
+function reject(socket,message){socket.emit('notice',message)}
+function startBetting(){clear();g.phase='BETTING';g.dealer=[];g.reveal=false;g.turn=0;g.dealQueue=[];for(const p of g.players){p.hands=[];p.handIndex=0;p.bet=0;p.ready=p.bank<10;if(p.bot&&!p.ready){const opts=(p.name==='Nerd'?[10,20,25,30,40]:[25,50,75,100]).filter(n=>n<=p.bank);p.bet=opts.length?opts[crypto.randomInt(opts.length)]:Math.floor(p.bank);p.bank-=p.bet;p.ready=true}}
+if(g.limit&&g.round+1===g.limit)cue('last');else cue('bet');send()}
+function maybeDeal(){if(g.phase!=='BETTING'||!g.players.every(p=>p.ready&&(p.bot||p.bank<10||p.bet===0||online(p))))return;if(!g.players.some(p=>!p.bot&&p.bet>0)){finishGame();return}clear();if(g.shoe.length<100){g.shoe=E.shoe();cue('shuffle')}
+g.round++;g.phase='DEALING';g.dealer=[];g.reveal=false;g.turn=0;const seated=g.players.filter(p=>p.bet>0);
+for(const p of seated){p.hands=[E.hand(p.bet)];p.stats.largestBet=Math.max(p.stats.largestBet,p.bet)}
+g.dealQueue=[...seated.map(p=>p.name),'Dealer',...seated.map(p=>p.name),'Dealer'];cue('deal');send();later(dealStep,250)}
+function dealStep(){if(g.phase!=='DEALING')return;const name=g.dealQueue.shift();if(name){if(name==='Dealer')g.dealer.push(draw());else g.players.find(p=>p.name===name).hands[0].cards.push(draw());ev('card','Dealer',name,'');send();later(dealStep,280);return}
+for(const p of g.players)if(p.hands[0]&&E.natural(p.hands[0])){p.hands[0].done=true;cue('blackjack',p.name,p.bot?p.name:'Dealer')}
+if(E.blackjack(g.dealer)){startDealer();return}g.phase='PLAYING';g.turn=0;advance()}
+function advance(){clear();if(g.phase!=='PLAYING')return;while(g.turn<g.players.length){const p=active();while(p.handIndex<p.hands.length&&p.hands[p.handIndex].done)p.handIndex++;if(p.handIndex>=p.hands.length){g.turn++;continue}g.reminder=false;g.busy=false;send();if(p.bot){later(()=>{const h=p.hands[p.handIndex];let a=E.strategy(p,h,g.dealer[0]);if(p.name==='Cowboy'&&a==='stand'&&E.total(h.cards).total===12&&Math.random()<.18)a='hit';act(p,a)},900)}else if(online(p)){reminderTimer=setTimeout(()=>{if(g.phase==='PLAYING'&&active()===p&&!g.reminder){g.reminder=true;cue('reminder',p.name);send()}},30000)}return}startDealer()}
+function act(p,a){if(g.phase!=='PLAYING'||g.busy||p!==active())return false;const h=p.hands[p.handIndex];if(!E.allowed(p,h).includes(a))return false;clear();g.busy=true;p.stats.decisions++;if(a===E.strategy(p,h,g.dealer[0]))p.stats.correct++;
+if(a==='split'){p.bank-=h.bet;const other=h.cards.pop();h.split=true;const nh=E.hand(h.bet,[other,draw()],true);h.cards.push(draw());p.hands.splice(p.handIndex+1,0,nh);for(const x of [h,nh])if(x.cards[0].r==='A'||E.total(x.cards).total===21)x.done=true;cue('split',p.name,p.bot?p.name:'Dealer')}
+else if(a==='stand'){h.done=true;if(p.bot&&Math.random()<.22)cue('stand',p.name,p.name)}
+else{if(a==='double'){p.bank-=h.bet;h.bet*=2;p.stats.largestBet=Math.max(p.stats.largestBet,h.bet);cue('double',p.name,p.bot?p.name:'Dealer')}h.cards.push(draw());ev('card','Dealer',p.name,'');const n=E.total(h.cards).total;h.done=a==='double'||n>=21;if(n>21){cue('bust',p.name,p.bot?p.name:'Dealer');if(p.bot&&g.players.some(x=>x.name===(p.name==='Nerd'?'Cowboy':'Nerd'))&&Math.random()<.32)cue('tease',p.name,p.name==='Nerd'?'Cowboy':'Nerd')}else if(n===21)cue('twentyone',p.name);else if(p.bot&&a==='hit'&&Math.random()<.16)cue('hit',p.name,p.name)}
+send();later(advance,a==='split'?550:300);return true}
+function startDealer(){clear();g.phase='DEALER';g.busy=false;g.reveal=true;cue('reveal');send();later(dealerStep,850)}
+function dealerStep(){if(g.phase!=='DEALER')return;const live=g.players.some(p=>p.hands.some(h=>E.total(h.cards).total<=21&&!E.natural(h)));
+if(!E.blackjack(g.dealer)&&live&&E.total(g.dealer).total<17){g.dealer.push(draw());ev('card','Dealer','Dealer','');send();later(dealerStep,720);return}
+if(E.blackjack(g.dealer))cue('dealerBJ');else if(E.total(g.dealer).total>21)cue('dealerBust');settleRound()}
+function settleRound(){for(const p of g.players){for(const h of p.hands){Object.assign(h,E.settle(h,g.dealer));h.done=true;p.bank+=h.paid;const s=p.stats;s.hands++;s.net+=h.net;if(h.result==='PUSH')s.push++;else if(['LOSE','BUST'].includes(h.result)){s.lost++;if(h.result==='BUST')s.busts++}else{s.won++;if(h.result==='BLACKJACK')s.blackjacks++;s.biggest=Math.max(s.biggest,h.net)}
+}p.stats.low=Math.min(p.stats.low,p.bank);p.stats.comeback=Math.max(p.stats.comeback,p.bank-p.stats.low)}
+g.history.push({round:g.round,balances:Object.fromEntries(g.players.map(p=>[p.name,p.bank]))});g.phase='ROUND_OVER';cue('settle');send()}
+function finishGame(){clear();g.phase='GAME_OVER';const high=Math.max(...g.players.map(p=>p.bank)),winners=g.players.filter(p=>p.bank===high);if(winners.length===1)cue('winner',winners[0].name);else cue('tie');send()}
+io.on('connection',socket=>{
+ socket.emit('state',state());
+ socket.on('setup',(d={})=>{if(g.phase!=='LOBBY')return reject(socket,'The table is already open.');const {names,bots,limit,speed,hostToken}=d;if(!Array.isArray(names)||names.length<2||names.length>3||new Set(names).size!==names.length||names.some(n=>!NAMES.includes(n))||!Array.isArray(bots)||new Set(bots).size!==bots.length||bots.some(n=>!BOTS.includes(n))||!MODES.includes(limit)||!SPEEDS[speed]||!validToken(hostToken))return reject(socket,'Please check your table settings.');
+ clear();g=initial();sockets.clear();g.host=hostToken;socket.data.host=hostToken;g.limit=limit;g.speed=speed;g.players=[...names.map(n=>player(n,false)),...bots.map(n=>player(n,true))];g.history=[{round:0,balances:Object.fromEntries(g.players.map(p=>[p.name,p.bank]))}];cue('welcome');startBetting();socket.emit('host',true)});
+ socket.on('restore',(d={})=>{if(validToken(d.hostToken)&&d.hostToken===g.host){socket.data.host=g.host;socket.emit('host',true)}
+ const p=g.players.find(x=>!x.bot&&x.name===d.name&&x.token===d.token&&validToken(d.token));if(p)join(socket,p);else if(d.name)socket.emit('seatLost')});
+ socket.on('join',(d={})=>{const p=g.players.find(x=>!x.bot&&x.name===d.name);if(!p||g.phase==='LOBBY')return reject(socket,'That seat is not available.');if(p.token&&p.token!==d.token)return reject(socket,'This seat is reserved. Ask the host to release it if needed.');if(!p.token)p.token=token();join(socket,p)});
+ socket.on('release',name=>{if(!host(socket))return reject(socket,'Only the host can release a seat.');const p=g.players.find(x=>!x.bot&&x.name===name);if(!p||online(p))return reject(socket,'Only offline seats can be released.');p.token=null;send()});
+ socket.on('bet',amount=>{const p=owner(socket);if(!p||p.ready||g.phase!=='BETTING'||!Number.isInteger(amount)||amount<10||amount>500||amount>p.bank)return; p.bet=amount;p.bank-=amount;p.ready=true;ev('chips','Dealer',p.name,'');send();maybeDeal()});
+ socket.on('sitout',()=>{const p=owner(socket);if(p&&!p.ready&&g.phase==='BETTING'){p.ready=true;send();maybeDeal()}});
+ socket.on('act',a=>{const p=owner(socket);if(p)act(p,a)});
+ socket.on('next',()=>{if(!owner(socket)||g.phase!=='ROUND_OVER')return;if(isFinal())finishGame();else startBetting()});
+ socket.on('end',()=>{if(!host(socket))return reject(socket,'Only the host can end the session.');if(g.phase==='ROUND_OVER')finishGame();else if(g.phase==='BETTING'&&g.round>0){for(const p of g.players){p.bank+=p.bet;p.bet=0}finishGame()}else reject(socket,'Finish the current hand first.')});
+ socket.on('reset',()=>{if(!host(socket)||g.phase!=='GAME_OVER')return reject(socket,'Only the host can start a new session after the results.');clear();sockets.clear();g=initial();send()});
+ socket.on('disconnect',()=>{const p=owner(socket);if(p){sockets.delete(p.name);if(p===active()&&g.phase==='PLAYING')clearTimeout(reminderTimer);send()}});
+});
+function join(socket,p){const old=sockets.get(p.name);if(old&&old!==socket.id)io.to(old).emit('seatLost');sockets.set(p.name,socket.id);socket.emit('joined',{name:p.name,token:p.token});send();if(g.phase==='BETTING')maybeDeal();else if(g.phase==='PLAYING'&&active()===p&&!p.hands[p.handIndex]?.done)advance()}
+server.listen(process.env.PORT||3000,()=>{console.log('Newport Grand Casino listening',server.address().port);if(g.phase==='DEALING')later(dealStep,300);else if(g.phase==='DEALER')later(dealerStep,500);else if(g.phase==='PLAYING')advance()});
