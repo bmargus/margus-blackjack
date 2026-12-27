@@ -45,7 +45,14 @@ if(!E.blackjack(g.dealer)&&live&&E.total(g.dealer).total<17){g.dealer.push(draw(
 if(E.blackjack(g.dealer))cue('dealerBJ');else if(E.total(g.dealer).total>21)cue('dealerBust');settleRound()}
 function settleRound(){for(const p of g.players){for(const h of p.hands){Object.assign(h,E.settle(h,g.dealer));h.done=true;p.bank+=h.paid;const s=p.stats;s.hands++;s.net+=h.net;if(h.result==='PUSH')s.push++;else if(['LOSE','BUST'].includes(h.result)){s.lost++;if(h.result==='BUST')s.busts++}else{s.won++;if(h.result==='BLACKJACK')s.blackjacks++;s.biggest=Math.max(s.biggest,h.net)}
 }p.stats.low=Math.min(p.stats.low,p.bank);p.stats.comeback=Math.max(p.stats.comeback,p.bank-p.stats.low)}
-g.history.push({round:g.round,balances:Object.fromEntries(g.players.map(p=>[p.name,p.bank]))});g.phase='ROUND_OVER';cue('settle');send()}
+g.history.push({round:g.round,balances:Object.fromEntries(g.players.map(p=>[p.name,p.bank]))});g.phase='ROUND_OVER';cue('settle');guestRoundComment();send()}
+function guestRoundComment(){
+ const total=p=>p.hands.reduce((sum,h)=>sum+(h.net||0),0), guests=g.players.filter(p=>p.bot&&p.hands.length);
+ if(!guests.length||Math.random()>=.45)return;
+ const guest=guests[crypto.randomInt(guests.length)],winningHumans=g.players.filter(p=>!p.bot&&total(p)>0);
+ if(winningHumans.length&&Math.random()<.3){const winner=winningHumans[crypto.randomInt(winningHumans.length)];cue('rival',winner.name,guest.name)}
+ else{const net=total(guest);if(net)cue(net>0?'win':'lose',guest.name,guest.name)}
+}
 function finishGame(){clear();g.phase='GAME_OVER';const high=Math.max(...g.players.map(p=>p.bank)),winners=g.players.filter(p=>p.bank===high);if(winners.length===1)cue('winner',winners[0].name);else cue('tie');send()}
 io.on('connection',socket=>{
  socket.emit('state',state());

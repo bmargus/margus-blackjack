@@ -7,22 +7,87 @@ function saveSettings(){safeSet('newportSettings',{musicVol,voiceVol,effectsVol,
 for(const k of ['musicVol','voiceVol','effectsVol','reduce','reminders'])if(settings[k]!==undefined){if(k==='musicVol')musicVol=settings[k];if(k==='voiceVol')voiceVol=settings[k];if(k==='effectsVol')effectsVol=settings[k];if(k==='reduce')reduce=settings[k];if(k==='reminders')reminders=settings[k]}
 $('musicVolume').value=musicVol;$('voiceVolume').value=voiceVol;$('effectsVolume').value=effectsVol;$('motion').checked=reduce;$('reminders').checked=reminders;document.body.classList.toggle('reduced',reduce);
 function toast(message){$('notice').textContent=message;$('notice').classList.remove('hidden');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('notice').classList.add('hidden'),5500)}
-function unlock(){if(!soundOn)return;try{audioCtx??=new (window.AudioContext||window.webkitAudioContext)();audioCtx.resume()}catch{}if(musicVol){$('music').volume=musicVol/100;$('music').play().catch(()=>{})}}
-function toggleSound(){soundOn=!soundOn;$('soundToggle').textContent='Sound: '+(soundOn?'On':'Off');$('joinSound').textContent=soundOn?'Pause music':'Play entrance music';if(soundOn)unlock();else{$('music').pause();speechQueue=[];try{speechSynthesis.cancel()}catch{}if(clip){clip.pause();clip=null}talking=false}}
+function unlock(){if(!soundOn)return;try{audioCtx??=new (window.AudioContext||window.webkitAudioContext)();audioCtx.resume().then(warmGuestVoices).catch(()=>{})}catch{}if(musicVol){$('music').volume=musicVol/100;$('music').play().catch(()=>{})}}
+function toggleSound(){soundOn=!soundOn;$('soundToggle').textContent='Sound: '+(soundOn?'On':'Off');$('joinSound').textContent=soundOn?'Pause music':'Play entrance music';if(soundOn)unlock();else{$('music').pause();stopSpeech()}}
 function syncMusic(){const target=state&&state.round>0?"/assets/salon.mp3":"/assets/opening.mp3";if(!$("music").src.endsWith(target)){const play=soundOn&&musicVol>0;$("music").src=target;if(play)unlock()}}
 function enableAudio(){if(!soundOn)toggleSound();else unlock()}
 $('soundToggle').onclick=toggleSound;$('joinSound').onclick=toggleSound;
 function fx(kind){if(!soundOn||!effectsVol||!audioCtx)return;const t=audioCtx.currentTime,amp=effectsVol/100*.22;const n=audioCtx.createBuffer(1,Math.floor(audioCtx.sampleRate*(kind==='winner'?1.5:.23)),audioCtx.sampleRate),a=n.getChannelData(0);
 for(let i=0;i<a.length;i++){const x=i/audioCtx.sampleRate;let envelope=Math.exp(-x*(kind==='winner'?2.5:19));if(kind==='card')envelope*=Math.min(1,x*80);a[i]=(Math.random()*2-1)*envelope*(kind==='winner'?(Math.sin(x*83)**8+.13):1)}
 const src=audioCtx.createBufferSource(),filter=audioCtx.createBiquadFilter(),gain=audioCtx.createGain();src.buffer=n;filter.type='bandpass';filter.frequency.value=kind==='card'?1700:kind==='winner'?1250:3600;filter.Q.value=kind==='chips'?6:1;gain.gain.value=amp;src.connect(filter).connect(gain).connect(audioCtx.destination);src.start(t)}
-function speak(e){if(!e.text||!soundOn||!voiceVol||e.kind==='reminder'&&!reminders)return;
- if(['winner','tie','reminder','blackjack','dealerBust'].includes(e.kind)){speechQueue=[];if(talking){if('speechSynthesis'in window)speechSynthesis.cancel();if(clip){clip.pause();clip=null}talking=false}}
- speechQueue.push(e);if(speechQueue.length>3)speechQueue.shift();speakNext()}
-const recorded={Dealer:["Welcome to the Newport Grand. The pleasure is mine.","Gentlemen, place your bets.","The cards are out.","Now for the moment of truth.","The dealer busts. I shall keep my dignity.","That concludes the hand."],Cowboy:["Howdy, gentlemen. Fancy place you have here.","Now that is a fine pair of cards!","That horse ran straight off the cliff.","Well, how about that!","Still got my boots.","Guess your calculator needs a new battery."]};let clip=null;
-function speakNext(){if(talking||!speechQueue.length||!soundOn)return;const e=speechQueue.shift();const idx=recorded[e.who]?.indexOf(e.text)??-1;if(idx>=0){talking=true;clip=new Audio('/assets/voices/'+e.who.toLowerCase()+'-'+idx+'.mp3');clip.volume=voiceVol/100;clip.onended=()=>{clip=null;talking=false;speakNext()};clip.onerror=()=>{clip=null;talking=false;speakBrowser(e)};clip.play().catch(()=>{clip=null;talking=false;speakBrowser(e)});return} speakBrowser(e)}
-function speakBrowser(e){if(!('speechSynthesis'in window)){talking=false;return}const u=new SpeechSynthesisUtterance(e.text),v=speechSynthesis.getVoices().filter(v=>v.lang.startsWith('en'));const matchPatterns=e.who==='Nerd'?[/Daniel|Arthur|Oliver|Male.*UK/i,/en-GB/]:e.who==='Cowboy'?[/Fred|Alex|Tom|Guy|Google US English/i,/en-US/]:[/Samantha|Ava|Victoria/i,/en-GB/];
- if(e.who==='Dealer'){u.voice=v.find(x=>/Daniel|Arthur|Oliver|Alex|Tom|James|Guy/i.test(x.name))||v.find(x=>x.lang==='en-GB')||v[0]||null}else u.voice=v.find(x=>matchPatterns[0].test(x.name))||v.find(x=>matchPatterns[1].test(x.lang))||v[0]||null;
- u.rate=e.who==='Nerd'?1.12:e.who==='Cowboy'?.91:.93;u.pitch=e.who==='Nerd'?1.18:e.who==='Cowboy'?.76:.88;u.volume=voiceVol/100;talking=true;u.onend=u.onerror=()=>{talking=false;speakNext()};speechSynthesis.speak(u)}
+const recorded={Dealer:["Welcome to the Newport Grand. The pleasure is mine.","Gentlemen, place your bets.","The cards are out.","Now for the moment of truth.","The dealer busts. I shall keep my dignity.","That concludes the hand."]};
+let clip=null,guestSource=null,guestGain=null,speechToken=0;
+const voiceBuffers=new Map();
+const guestMap=typeof NEWPORT_GUEST_VOICES==='object'?NEWPORT_GUEST_VOICES:{};
+function voiceBuffer(path){
+ if(!voiceBuffers.has(path)){
+  const request=fetch(path).then(r=>{if(!r.ok)throw Error('Voice recording not available');return r.arrayBuffer()}).then(bytes=>audioCtx.decodeAudioData(bytes));
+  voiceBuffers.set(path,request);
+  request.catch(()=>{if(voiceBuffers.get(path)===request)voiceBuffers.delete(path)});
+ }
+ return voiceBuffers.get(path);
+}
+function warmGuestVoices(){
+ if(!audioCtx)return;
+ const paths=new Set(Object.values(guestMap).flatMap(m=>Object.values(m).map(c=>c[0])));
+ for(const path of paths)voiceBuffer(path).catch(()=>{});
+}
+function stopSpeech(){
+ speechQueue=[];speechToken++;talking=false;
+ if(clip){clip.onended=clip.onerror=null;clip.pause();clip=null}
+ if(guestSource){guestSource.onended=null;try{guestSource.stop()}catch{}guestSource.disconnect();guestSource=null}
+ if(guestGain){guestGain.disconnect();guestGain=null}
+ try{speechSynthesis.cancel()}catch{}
+}
+function finishSpeech(token){
+ if(token!==speechToken)return;
+ if(guestSource){guestSource.onended=null;guestSource.disconnect();guestSource=null}
+ if(guestGain){guestGain.disconnect();guestGain=null}
+ clip=null;talking=false;speakNext();
+}
+function speak(e){
+ if(!e.text||!soundOn||!voiceVol||e.kind==='reminder'&&!reminders)return;
+ if(['winner','tie','reminder','blackjack','dealerBust'].includes(e.kind))stopSpeech();
+ speechQueue.push(e);if(speechQueue.length>3)speechQueue.shift();speakNext()
+}
+function speakNext(){
+ if(talking||!speechQueue.length||!soundOn||!voiceVol)return;
+ const e=speechQueue.shift(),token=++speechToken;talking=true;
+ const guest=guestMap[e.who]?.[e.text];
+ if(guest&&audioCtx){
+  const [path,offset,duration]=guest;
+  voiceBuffer(path).then(async buffer=>{
+   if(token!==speechToken||!soundOn)return;
+   if(audioCtx.state==='suspended')await audioCtx.resume();
+   if(token!==speechToken||!soundOn)return;
+   if(offset<0||duration<=0||offset+duration>buffer.duration+.05)throw Error('Voice cue outside recording');
+   guestSource=audioCtx.createBufferSource();guestGain=audioCtx.createGain();
+   guestSource.buffer=buffer;guestGain.gain.value=voiceVol/100;
+   guestSource.connect(guestGain).connect(audioCtx.destination);
+   guestSource.onended=()=>finishSpeech(token);
+   guestSource.start(0,offset,Math.min(duration,buffer.duration-offset));
+  }).catch(()=>{if(token===speechToken&&soundOn){if(guestSource){try{guestSource.disconnect()}catch{}guestSource=null}if(guestGain){try{guestGain.disconnect()}catch{}guestGain=null}speakBrowser(e,token)}});
+  return;
+ }
+ const idx=recorded[e.who]?.indexOf(e.text)??-1;
+ if(idx>=0){
+  const current=new Audio('/assets/voices/'+e.who.toLowerCase()+'-'+idx+'.mp3');clip=current;current.volume=voiceVol/100;
+  const fallback=()=>{if(token!==speechToken||clip!==current)return;current.onended=current.onerror=null;current.pause();clip=null;speakBrowser(e,token)};
+  current.onended=()=>finishSpeech(token);current.onerror=fallback;current.play().catch(fallback);return;
+ }
+ speakBrowser(e,token)
+}
+function speakBrowser(e,token){
+ if(token!==speechToken||!soundOn)return;
+ if(!('speechSynthesis'in window)){finishSpeech(token);return}
+ try{
+  const u=new SpeechSynthesisUtterance(e.text),v=speechSynthesis.getVoices().filter(v=>v.lang.startsWith('en'));
+  const matchPatterns=e.who==='Nerd'?[/Daniel|Arthur|Oliver|Male.*UK/i,/en-GB/]:e.who==='Cowboy'?[/Fred|Alex|Tom|Guy|Google US English/i,/en-US/]:[/Samantha|Ava|Victoria/i,/en-GB/];
+  if(e.who==='Dealer'){u.voice=v.find(x=>/Daniel|Arthur|Oliver|Alex|Tom|James|Guy/i.test(x.name))||v.find(x=>x.lang==='en-GB')||v[0]||null}else u.voice=v.find(x=>matchPatterns[0].test(x.name))||v.find(x=>matchPatterns[1].test(x.lang))||v[0]||null;
+  u.rate=e.who==='Nerd'?1.12:e.who==='Cowboy'?.91:.93;u.pitch=e.who==='Nerd'?1.18:e.who==='Cowboy'?.76:.88;u.volume=voiceVol/100;
+  u.onend=u.onerror=()=>finishSpeech(token);speechSynthesis.speak(u)
+ }catch{finishSpeech(token)}
+}
 function announce(e){if(!e.text)return;$('speaker').textContent=display(e.who);$('quote').textContent=e.text;speak(e)}
 function showBanner(text,kind){const b=$('banner');b.textContent=text;b.className='banner '+(kind==='bust'?'bust':'');clearTimeout(bannerTimer);bannerTimer=setTimeout(()=>b.classList.add('hidden'),1800)}
 function confetti(){if(reduce||matchMedia('(prefers-reduced-motion: reduce)').matches)return;for(let i=0;i<64;i++){const el=document.createElement('i');el.className='confetti';el.style.left=Math.random()*100+'%';el.style.background=['#d6ab57','#f6e3ae','#a43a4a','#71a782'][i%4];el.style.animationDelay=Math.random()*1.1+'s';el.style.setProperty('--drift',(Math.random()-.5)*240+'px');document.body.append(el);setTimeout(()=>el.remove(),4500)}}
@@ -73,9 +138,9 @@ function showResults(){if(!state||!state.players.length)return;const final=state
  $('newGame').classList.toggle('hidden',!final||!isHost);$('results').classList.remove('hidden');$('closeResults').focus()}
 $('viewStats').onclick=showResults;$('closeResults').onclick=$('returnTable').onclick=()=>{$('results').classList.add('hidden');$('viewStats').focus()};$('newGame').onclick=()=>{if(confirm('Open a fresh table for everyone?'))socket.emit('reset')};$('end').onclick=()=>{if(confirm('End this session and calculate standings for everyone?'))socket.emit('end')};
 $('settings').onclick=()=>{const prior=$('releaseOffline');if(prior)prior.remove();if(isHost&&state){const p=state.players.filter(x=>!x.bot&&x.claimed&&!x.connected);if(p.length){const wrap=document.createElement('div');wrap.id='releaseOffline';for(const x of p){const b=document.createElement('button');b.className='small';b.textContent='Release offline '+x.name+' seat';b.onclick=()=>{if(confirm('Allow '+x.name+' to claim this seat on another device?')){socket.emit('release',x.name);b.disabled=true}};wrap.append(b)}$('settingsHint').after(wrap)}}$('settingsPanel').classList.remove('hidden');$('settings').setAttribute('aria-expanded','true');$('musicVolume').focus()};$('doneSettings').onclick=$('closeSettings').onclick=()=>{$('settingsPanel').classList.add('hidden');$('settings').setAttribute('aria-expanded','false');$('settings').focus()};
-$('musicVolume').oninput=e=>{musicVol=+e.target.value;$('music').volume=musicVol/100;if(!musicVol)$('music').pause();else unlock();saveSettings()};$('voiceVolume').oninput=e=>{voiceVol=+e.target.value;saveSettings()};$('effectsVolume').oninput=e=>{effectsVol=+e.target.value;saveSettings()};$('motion').onchange=e=>{reduce=e.target.checked;document.body.classList.toggle('reduced',reduce);saveSettings()};$('reminders').onchange=e=>{reminders=e.target.checked;saveSettings()};
+$('musicVolume').oninput=e=>{musicVol=+e.target.value;$('music').volume=musicVol/100;if(!musicVol)$('music').pause();else unlock();saveSettings()};$('voiceVolume').oninput=e=>{voiceVol=+e.target.value;if(clip)clip.volume=voiceVol/100;if(guestGain)guestGain.gain.value=voiceVol/100;if(!voiceVol)stopSpeech();saveSettings()};$('effectsVolume').oninput=e=>{effectsVol=+e.target.value;saveSettings()};$('motion').onchange=e=>{reduce=e.target.checked;document.body.classList.toggle('reduced',reduce);saveSettings()};$('reminders').onchange=e=>{reminders=e.target.checked;saveSettings()};
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){$('settingsPanel').classList.add('hidden');$('results').classList.add('hidden');$('settings').setAttribute('aria-expanded','false')}})
 socket.on('connect',()=>{$('connection').textContent='● Connected';$('connection').classList.add('online');socket.emit('restore',{hostToken,name:seat?.name,token:seat?.token});render()});socket.on('disconnect',()=>{$('connection').textContent='Reconnecting…';$('connection').classList.remove('online');render()});
-socket.on('host',()=>{isHost=true;render()});socket.on('notice',toast);socket.on('joined',s=>{const first=!me&&!seat;seat=s;me=s.name;safeSet('newportSeat',seat);render();if(first&&soundOn&&state?.round===0)speak({who:'Dealer',kind:'welcome',text:recorded.Dealer[0]})});socket.on('seatLost',()=>{seat=null;me='';safeSet('newportSeat',null);render();toast('Your seat is no longer assigned to this device.')});
+socket.on('host',()=>{isHost=true;render()});socket.on('notice',toast);socket.on('joined',s=>{const first=!me&&!seat;seat=s;me=s.name;safeSet('newportSeat',seat);render();if(first&&soundOn&&state?.round===0){speak({who:'Dealer',kind:'welcome',text:recorded.Dealer[0]});const guests=state.players.filter(p=>p.bot&&typeof NEWPORT_GUEST_WELCOME==='object'&&NEWPORT_GUEST_WELCOME[p.name]?.length);if(guests.length){const guest=guests[Math.floor(Math.random()*guests.length)].name,pool=NEWPORT_GUEST_WELCOME[guest];speak({who:guest,kind:'welcome',text:pool[Math.floor(Math.random()*pool.length)]})}}});socket.on('seatLost',()=>{seat=null;me='';safeSet('newportSeat',null);render();toast('Your seat is no longer assigned to this device.')});
 socket.on('state',s=>{const changed=lastGame!==s.id;const old=state?.phase;state=s;syncMusic();if(changed){lastGame=s.id;priorCardIds=new Set();seenHole=false;if(old&&s.phase==='LOBBY'){me='';seat=null;isHost=false;hostToken=null;safeSet('newportSeat',null);safeSet('newportHost',null);$('results').classList.add('hidden')}}render();events(s.events,changed);if(s.phase==='GAME_OVER'&&old!=='GAME_OVER'&&me)showResults()});
 lobby();
